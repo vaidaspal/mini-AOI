@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="lt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0f1a17">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Mini AOI</title>
+<meta name="claude:search" content="Mini AOI is a phone camera inspection tool, like a small automated optical inspection (AOI) station. You mount the phone in a holder, capture a reference image of a good part, mark inspection zones, and the app photographs each new part and highlights differences as defects with an OK or NG verdict. It keeps a history of results with a CSV export.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600;700&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0f1a17;--panel:#16251f;--line:#24392f;--ink:#e8f1ec;--mute:#93a99e;--ok:#2fd38a;--ng:#ff4d5e;--acc:#ffc93c}
+:root[data-theme=light]{color-scheme:light;--bg:#eef3f0;--panel:#fff;--line:#cfdcd4;--ink:#0f1a17;--mute:#51655b;--ok:#0f9d5c;--ng:#d81b31;--acc:#a86f00}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line)}
+h1{font-size:20px;margin:0;line-height:1.05;font-weight:700}
+#calState{margin-left:auto;font-size:13px;padding:4px 10px;border-radius:99px;background:var(--panel);border:1px solid var(--line);color:var(--mute)}
+#calState.on{color:var(--ok);border-color:var(--ok)}
+nav{display:flex;border-bottom:1px solid var(--line)}
+nav button{flex:1;background:none;border:0;border-bottom:3px solid transparent;color:var(--mute);font:600 15px inherit;font-family:inherit;padding:12px 4px;min-height:44px;cursor:pointer}
+nav button.on{color:var(--ink);border-bottom-color:var(--acc)}
+main{flex:1;display:grid;grid-template-columns:minmax(0,1fr);max-width:1240px;width:100%;margin:0 auto}
+@media(min-width:900px){main{grid-template-columns:minmax(0,1.6fr) minmax(320px,1fr)}}
+#stageWrap{position:relative;background:#000;display:flex;align-items:center;justify-content:center;min-height:42vh}
+#stage{position:relative;width:100%;line-height:0}
+#video,#view{width:100%;height:auto;display:block}
+#overlay{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#verdict{position:absolute;top:10px;left:10px;font:700 28px/1 "IBM Plex Sans",sans-serif;padding:8px 14px;border-radius:8px;display:none}
+#verdict.ok{display:block;background:var(--ok);color:#03150c}
+#verdict.ng{display:block;background:var(--ng);color:#fff}
+#hint{position:absolute;bottom:8px;left:8px;right:8px;font-size:13px;color:#fff;background:rgba(0,0,0,.55);padding:6px 10px;border-radius:6px;line-height:1.35}
+#hint:empty{display:none}
+section.pane{padding:14px;display:none}
+section.pane.on{display:block}
+h2{font-size:17px;margin:18px 0 8px}
+h2:first-child{margin-top:4px}
+p{margin:6px 0;color:var(--mute);font-size:15px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+button.b{min-height:44px;padding:10px 16px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:600 15px "IBM Plex Sans",sans-serif;cursor:pointer}
+button.b:focus-visible,nav button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button.p{background:var(--acc);color:#1b1400;border-color:var(--acc)}
+button.big{width:100%;font-size:20px;min-height:64px}
+button.on{outline:2px solid var(--acc)}
+button:disabled{opacity:.45}
+label{font-size:14px;color:var(--mute);display:block}
+input,select{font:16px "IBM Plex Sans",sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px;min-height:44px}
+input[type=range]{width:100%;padding:0;accent-color:var(--acc)}
+.kv{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;align-items:center}
+.kv b{font-family:"IBM Plex Mono",monospace;font-weight:500}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}
+.stats div{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.stats b{display:block;font-size:28px;line-height:1.1}
+.stats span{font-size:13px;color:var(--mute)}
+.okc{color:var(--ok)}.ngc{color:var(--ng)}
+ul.list{list-style:none;padding:0;margin:6px 0}
+ul.list li{display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
+ul.list li img{width:96px;border-radius:4px;flex:none}
+ul.list li .grow{flex:1}
+.x{min-height:36px;min-width:36px;border-radius:6px;border:1px solid var(--line);background:none;color:var(--mute);cursor:pointer}
+textarea{width:100%;height:120px;font:12px "IBM Plex Mono",monospace;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px}
+.steps{counter-reset:s;padding:0;margin:0;list-style:none}
+.steps>li{counter-increment:s;position:relative;padding:0 0 14px 34px;border-left:2px solid var(--line);margin-left:12px;padding-left:24px}
+.steps>li::before{content:counter(s);position:absolute;left:-14px;top:0;width:26px;height:26px;border-radius:50%;background:var(--panel);border:2px solid var(--line);display:grid;place-items:center;font-size:13px;font-weight:700}
+.steps>li.done::before{background:var(--ok);border-color:var(--ok);color:#03150c}
+small{color:var(--mute);font-size:13px}
+#fileIn,[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><h1>Mini AOI</h1><span id="calState">Nekalibruota</span></header>
+<nav>
+ <button data-t="insp" class="on">Tikrinimas</button>
+ <button data-t="cal">Kalibracija</button>
+ <button data-t="hist">Istorija</button>
+</nav>
+<main>
+ <div id="stageWrap">
+  <div id="stage">
+   <video id="video" playsinline muted autoplay></video>
+   <canvas id="view" hidden></canvas>
+   <canvas id="overlay"></canvas>
+   <div id="verdict"></div>
+   <div id="hint"></div>
+  </div>
+ </div>
+ <div>
+  <section class="pane on" id="p-insp">
+   <button class="b p big" id="btnInspect">Tikrinti</button>
+   <div class="row">
+    <button class="b" id="btnLive">Gyvas vaizdas</button>
+    <button class="b" id="btnAuto">Auto: išjungta</button>
+    <select id="autoSec" aria-label="Auto intervalas"><option value="2">kas 2 s</option><option value="3" selected>kas 3 s</option><option value="5">kas 5 s</option><option value="10">kas 10 s</option><option value="0">kai gaminys pakeičiamas</option></select>
+   </div>
+   <div class="row"><label style="flex:1">Gaminio Nr. / žymė<input id="serial" placeholder="pvz. PCB-0042" style="width:100%"></label></div>
+   <div class="stats"><div><b id="sOk" class="okc">0</b><span>OK</span></div><div><b id="sNg" class="ngc">0</b><span>NG</span></div><div><b id="sYield">–</b><span>išeiga</span></div></div>
+   <div id="lastInfo"></div>
+  </section>
+
+  <section class="pane" id="p-cal">
+   <ol class="steps">
+    <li id="st1"><h2>Pritvirtinkite telefoną</h2><p>Telefoną įdėkite į laikiklį, gaminį padėkite po juo. Šviesa turi būti tolygi ir nesikeisti. Jei reikia, įjunkite blykstę.</p>
+     <div class="row"><button class="b" id="btnTorch" hidden>Blykstė</button><button class="b" id="btnLock" hidden>Užrakinti fokusą ir ekspoziciją</button><button class="b" id="btnCam">Įjungti kamerą</button></div></li>
+    <li id="st2"><h2>Fiksuokite etaloną</h2><p>Padėkite gerą (be defektų) gaminį. Programa sujungs kelis kadrus, kad sumažintų triukšmą, ir pati pasiūlys jautrumą.</p>
+     <div class="row"><button class="b p" id="btnRef">Fiksuoti etaloną</button><button class="b" id="btnShowRef">Rodyti etaloną</button></div><div id="refInfo"></div></li>
+    <li id="st3"><h2>Pažymėkite tikrinimo zonas</h2><p>Paspauskite „Piešti zoną“ ir vilkite pirštu per etaloną. Be zonų tikrinamas visas kadras.</p>
+     <div class="row"><button class="b" id="btnDraw">Piešti zoną</button><button class="b" id="btnClearZ">Ištrinti visas</button></div><ul class="list" id="zoneList"></ul></li>
+    <li id="st4"><h2>Jautrumas</h2>
+     <label>Skirtumo slenkstis: <b id="thrV"></b> <small>(mažiau = jautriau)</small><input type="range" id="thr" min="6" max="120"></label>
+     <label>Min. defekto plotas: <b id="areaV"></b> px<input type="range" id="minArea" min="2" max="400"></label>
+     <label>Poslinkio paieška: <b id="shiftV"></b> px <small>(kiek gaminys gali pasislinkti)</small><input type="range" id="shift" min="0" max="80"></label>
+     <div class="row"><button class="b" id="btnAutoThr">Pakartoti triukšmo matavimą</button></div></li>
+    <li id="st5"><h2>Mastelis (nebūtina)</h2><p>Paspauskite du taškus etalone, tarp kurių atstumas žinomas, ir įveskite jį milimetrais. Tada defektų dydžiai rodomi mm.</p>
+     <div class="row"><button class="b" id="btnScale">Matuoti</button><input id="mm" type="number" inputmode="decimal" placeholder="mm" style="width:100px"><span id="scaleInfo"></span></div></li>
+   </ol>
+   <h2>Kalibracijos failas</h2>
+   <div class="row"><button class="b" id="btnExportCal">Kopijuoti</button><button class="b" id="btnImportCal">Įkelti</button><button class="b" id="btnResetCal">Ištrinti kalibraciją</button></div>
+   <textarea id="calText" hidden placeholder="Įklijuokite kalibracijos tekstą ir spauskite „Įkelti“ dar kartą"></textarea>
+  </section>
+
+  <section class="pane" id="p-hist">
+   <div class="row"><button class="b" id="btnCsv">Kopijuoti CSV</button><button class="b" id="btnCsvDl">Atsisiųsti CSV</button><button class="b" id="btnClearH">Išvalyti</button></div>
+   <textarea id="csvOut" hidden readonly></textarea>
+   <ul class="list" id="histList"></ul>
+  </section>
+ </div>
+</main>
+<input type="file" id="fileIn" accept="image/*" capture="environment">
+
+<script>
+(function () {
+/* ================= AOI CORE (be DOM) ================= */
+const PW = 800; // apdorojimo plotis px
+
+// RGBA -> RGB su 3x3 vidurkiu (triukšmo mažinimas)
+function blurRGB(rgba, w, h) {
+  const n = w * h, a = new Float32Array(n * 3), o = new Uint8ClampedArray(n * 3);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x, l = Math.max(x - 1, 0), r = Math.min(x + 1, w - 1);
+    for (let c = 0; c < 3; c++) a[i*3+c] = rgba[(y*w+l)*4+c] + rgba[i*4+c] + rgba[(y*w+r)*4+c];
+  }
+  for (let y = 0; y < h; y++) {
+    const u = Math.max(y - 1, 0) * w, d = Math.min(y + 1, h - 1) * w;
+    for (let x = 0; x < w; x++) { const i = y*w+x; for (let c = 0; c < 3; c++) o[i*3+c] = (a[(u+x)*3+c] + a[i*3+c] + a[(d+x)*3+c]) / 9; }
+  }
+  return o;
+}
+function grayOf(rgb, w, h) { const g = new Uint8Array(w*h); for (let i = 0; i < w*h; i++) g[i] = (rgb[i*3]*77 + rgb[i*3+1]*150 + rgb[i*3+2]*29) >> 8; return g; }
+function down4(g, w, h) { const W = w >> 2, H = h >> 2, o = new Uint8Array(W*H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let s = 0; for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) s += g[(y*4+j)*w + x*4+i]; o[y*W+x] = s >> 4; }
+  return { g: o, w: W, h: H };
+}
+function prep(img) { const rgb = blurRGB(img.data, img.width, img.height), g = grayOf(rgb, img.width, img.height); return { w: img.width, h: img.height, rgb, g, s: down4(g, img.width, img.height) }; }
+
+function sad(a, b, w, h, dx, dy, m, step) {
+  let s = 0, n = 0;
+  for (let y = m; y < h - m; y += step) { const ry = y * w, iy = (y + dy) * w; for (let x = m; x < w - m; x += step) { s += Math.abs(a[ry+x] - b[iy+x+dx]); n++; } }
+  return s / n;
+}
+// Randa poslinkį (dx,dy): img(p+d) ~ ref(p)
+function align(R, I, maxShift) {
+  if (!maxShift) return { dx: 0, dy: 0 };
+  const r = Math.ceil(maxShift / 4); let best = 1e9, bx = 0, by = 0;
+  for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+    const v = sad(R.s.g, I.s.g, R.s.w, R.s.h, dx, dy, r + 1, 1); if (v < best) { best = v; bx = dx; by = dy; }
+  }
+  const m = maxShift + 4; let fx = bx*4, fy = by*4; best = 1e9; let rx = fx, ry = fy;
+  for (let dy = fy - 4; dy <= fy + 4; dy++) for (let dx = fx - 4; dx <= fx + 4; dx++) {
+    if (Math.abs(dx) > m - 1 || Math.abs(dy) > m - 1) continue;
+    const v = sad(R.g, I.g, R.w, R.h, dx, dy, m, 2); if (v < best) { best = v; rx = dx; ry = dy; }
+  }
+  return { dx: rx, dy: ry };
+}
+function zoneRects(zones, w, h) {
+  const z = zones && zones.length ? zones : [{ x: 0, y: 0, w: 1, h: 1, name: 'Visas kadras' }];
+  return z.map(q => ({ name: q.name, x0: Math.round(q.x*w), y0: Math.round(q.y*h), x1: Math.round((q.x+q.w)*w), y1: Math.round((q.y+q.h)*h) }));
+}
+// Skirtumų žemėlapis: kiekvienam taškui mažiausias skirtumas tarp 3x3 etalono kaimynų (atsparu 1 px netikslumui)
+function diffMap(R, I, al, zones) {
+  const w = R.w, h = R.h, D = new Uint8Array(w*h), rects = zoneRects(zones, w, h), m = 1;
+  for (const z of rects) {
+    const x0 = Math.max(z.x0, m, m - al.dx), x1 = Math.min(z.x1, w - m, w - m - al.dx), y0 = Math.max(z.y0, m, m - al.dy), y1 = Math.min(z.y1, h - m, h - m - al.dy);
+    // šviesumo suvienodinimas zonoje (gain/offset kiekvienam kanalui)
+    const S = [0,0,0,0,0,0,0,0,0,0,0,0]; let n = 0;
+    for (let y = y0; y < y1; y += 2) for (let x = x0; x < x1; x += 2) { const p = (y*w+x)*3, q = ((y+al.dy)*w + x+al.dx)*3; n++;
+      for (let c = 0; c < 3; c++) { const a = R.rgb[p+c], b = I.rgb[q+c]; S[c] += a; S[3+c] += a*a; S[6+c] += b; S[9+c] += b*b; } }
+    z.g = []; z.o = [];
+    for (let c = 0; c < 3; c++) { const ma = S[c]/n, mb = S[6+c]/n, sa = Math.sqrt(Math.max(S[3+c]/n - ma*ma, 1)), sb = Math.sqrt(Math.max(S[9+c]/n - mb*mb, 1));
+      const g = Math.min(Math.max(sa / sb, 0.6), 1.6); z.g[c] = g; z.o[c] = ma - mb * g; }
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      const q = ((y+al.dy)*w + x+al.dx)*3, v0 = I.rgb[q]*z.g[0]+z.o[0], v1 = I.rgb[q+1]*z.g[1]+z.o[1], v2 = I.rgb[q+2]*z.g[2]+z.o[2];
+      let best = 255;
+      for (let j = -1; j <= 1 && best > 0; j++) for (let i = -1; i <= 1; i++) {
+        const p = ((y+j)*w + x+i)*3;
+        const d = Math.max(Math.abs(R.rgb[p]-v0), Math.abs(R.rgb[p+1]-v1), Math.abs(R.rgb[p+2]-v2));
+        if (d < best) best = d;
+      }
+      D[y*w+x] = best > 255 ? 255 : best;
+    }
+  }
+  return { D, rects };
+}
+function morph(M, w, h, erode) {
+  const o = new Uint8Array(w*h);
+  for (let y = 1; y < h-1; y++) for (let x = 1; x < w-1; x++) {
+    let v = erode ? 1 : 0;
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const t = M[(y+j)*w+x+i]; if (erode ? !t : t) { v = erode ? 0 : 1; j = 2; break; } }
+    o[y*w+x] = v;
+  }
+  return o;
+}
+function blobs(M, D, w, h, minArea) {
+  const lab = new Int32Array(w*h), out = [], st = []; let id = 0;
+  for (let s = 0; s < w*h; s++) {
+    if (!M[s] || lab[s]) continue; id++; st.push(s); lab[s] = id;
+    let a = 0, x0 = w, y0 = h, x1 = 0, y1 = 0, pk = 0;
+    while (st.length) { const p = st.pop(), x = p % w, y = (p - x) / w; a++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (D[p] > pk) pk = D[p];
+      for (const q of [p-1, p+1, p-w, p+w]) if (q >= 0 && q < w*h && M[q] && !lab[q] && Math.abs((q % w) - x) <= 1) { lab[q] = id; st.push(q); } }
+    if (a >= minArea) out.push({ x: x0, y: y0, w: x1-x0+1, h: y1-y0+1, area: a, peak: pk });
+  }
+  return out.sort((a, b) => b.area - a.area);
+}
+function inspect(R, I, zones, prm) {
+  const al = align(R, I, prm.shift), { D, rects } = diffMap(R, I, al, zones), w = R.w, h = R.h;
+  const M = new Uint8Array(w*h); for (let i = 0; i < w*h; i++) M[i] = D[i] > prm.thr ? 1 : 0;
+  const C = morph(morph(M, w, h, true), w, h, false); // atidarymas: pašalina pavienius taškus
+  for (let i = 0; i < w*h; i++) C[i] = C[i] && M[i] ? 1 : 0;
+  const defects = blobs(C, D, w, h, prm.minArea);
+  for (const d of defects) { d.x += al.dx; d.y += al.dy; const cx = d.x - al.dx + d.w/2, cy = d.y - al.dy + d.h/2;
+    const z = rects.find(r => cx >= r.x0 && cx < r.x1 && cy >= r.y0 && cy < r.y1); d.zone = z ? z.name : ''; }
+  return { ok: defects.length === 0, defects, al, D, rects };
+}
+// Triukšmo matavimas: pasiūlo slenkstį pagal kelis to paties gero gaminio kadrus
+function suggestThr(R, frames, zones, shift) {
+  let worst = 0;
+  for (const I of frames) {
+    const { D } = diffMap(R, I, align(R, I, shift), zones), hist = new Uint32Array(256); let n = 0;
+    for (let i = 0; i < D.length; i++) if (D[i]) { hist[D[i]]++; n++; }
+    let acc = 0, v = 255; for (; v > 0; v--) { acc += hist[v]; if (acc > n * 0.0005) break; }
+    worst = Math.max(worst, v);
+  }
+  return Math.min(120, Math.max(14, Math.round(worst * 1.4 + 6)));
+}
+const AOI = { PW, prep, align, diffMap, inspect, suggestThr };
+if (typeof module !== 'undefined') module.exports = AOI;
+if (typeof window === 'undefined') return; // Node testams
+/* ================= /AOI CORE ================= */
+
+const $ = id => document.getElementById(id);
+const video = $('video'), view = $('view'), ov = $('overlay'), hint = $('hint');
+const LS = { get(k, d) { try { const v = localStorage.getItem('aoi.' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
+             set(k, v) { try { localStorage.setItem('aoi.' + k, JSON.stringify(v)); return true; } catch { return false; } } };
+
+let cal = LS.get('cal', { ref: null, zones: [], thr: 30, minArea: 20, shift: 24, mmPerPx: null });
+let hist = LS.get('hist', []);
+let refP = null, refImg = null, stream = null, track = null, camOK = false, mode = 'live', tool = null, autoT = null, busy = false, lastRes = null;
+
+/* ---- kamera ---- */
+async function startCam() {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+    video.srcObject = stream; await video.play(); track = stream.getVideoTracks()[0]; camOK = true;
+    const cap = track.getCapabilities ? track.getCapabilities() : {};
+    $('btnTorch').hidden = !cap.torch; $('btnLock').hidden = !(cap.focusMode || cap.exposureMode);
+    $('btnCam').hidden = true; setHint('');
+    try { await navigator.wakeLock?.request('screen'); } catch {}
+  } catch (e) {
+    camOK = false; video.hidden = true;
+    setHint('Gyvas kameros vaizdas čia nepasiekiamas. Mygtukai atidarys telefono kamerą kiekvienai nuotraukai.');
+  }
+  fit();
+}
+let torchOn = false;
+$('btnTorch').onclick = async () => { torchOn = !torchOn; try { await track.applyConstraints({ advanced: [{ torch: torchOn }] }); } catch {} $('btnTorch').classList.toggle('on', torchOn); };
+let locked = false;
+$('btnLock').onclick = async () => { locked = !locked; const m = locked ? 'manual' : 'continuous';
+  try { await track.applyConstraints({ advanced: [{ focusMode: m, exposureMode: m, whiteBalanceMode: m }] }); } catch {}
+  $('btnLock').classList.toggle('on', locked); $('btnLock').textContent = locked ? 'Fokusas ir ekspozicija užrakinti' : 'Užrakinti fokusą ir ekspoziciją'; };
+$('btnCam').onclick = startCam;
+
+function canvasFrom(src, sw, sh) { const c = document.createElement('canvas'); c.width = PW; c.height = Math.round(PW * sh / sw); c.getContext('2d', { willReadFrequently: true }).drawImage(src, 0, 0, c.width, c.height); return c; }
+function pickFile() { return new Promise((res, rej) => { const f = $('fileIn'); f.value = ''; f.onchange = () => { const file = f.files[0]; if (!file) return rej();
+  const im = new Image(); im.onload = () => { res(canvasFrom(im, im.naturalWidth, im.naturalHeight)); URL.revokeObjectURL(im.src); }; im.onerror = rej; im.src = URL.createObjectURL(file); }; f.click(); }); }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+// Paima kadrą; n>1 – suvidurkina kelis kadrus
+async function grab(n = 1) {
+  if (!camOK) return pickFile();
+  const c = canvasFrom(video, video.videoWidth, video.videoHeight); if (n === 1) return c;
+  const ctx = c.getContext('2d'), acc = new Float32Array(c.width * c.height * 4);
+  for (let k = 0; k < n; k++) { if (k) { ctx.drawImage(video, 0, 0, c.width, c.height); } const d = ctx.getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i++) acc[i] += d[i]; await sleep(90); }
+  const out = ctx.createImageData(c.width, c.height); for (let i = 0; i < acc.length; i++) out.data[i] = acc[i] / n; ctx.putImageData(out, 0, 0); return c;
+}
+const imgData = c => c.getContext('2d').getImageData(0, 0, c.width, c.height);
+
+/* ---- rodymas ---- */
+function setHint(t) { hint.textContent = t; }
+function showLive() { mode = 'live'; view.hidden = true; video.hidden = !camOK; $('verdict').className = ''; tool = null; syncTools(); fit(); drawOverlay(); }
+function showCanvas(c) { mode = 'img'; view.width = c.width; view.height = c.height; view.getContext('2d').drawImage(c, 0, 0); view.hidden = false; video.hidden = true; fit(); }
+function fit() { const r = (mode === 'img' ? view : video).getBoundingClientRect(); ov.width = Math.max(1, r.width * devicePixelRatio | 0); ov.height = Math.max(1, r.height * devicePixelRatio | 0); drawOverlay(); }
+addEventListener('resize', fit); video.addEventListener('loadedmetadata', fit);
+let drag = null, pts = [];
+function drawOverlay() {
+  const g = ov.getContext('2d'), W = ov.width, H = ov.height; g.clearRect(0, 0, W, H);
+  const showZ = mode === 'live' || tool || mode === 'ref';
+  g.lineWidth = 2 * devicePixelRatio; g.font = `${13 * devicePixelRatio}px IBM Plex Sans, sans-serif`;
+  if (showZ) for (const z of cal.zones) { g.strokeStyle = '#ffc93c'; g.setLineDash([6, 4]); g.strokeRect(z.x*W, z.y*H, z.w*W, z.h*H); g.setLineDash([]); g.fillStyle = '#ffc93c'; g.fillText(z.name, z.x*W + 4, z.y*H + 15*devicePixelRatio); }
+  if (drag) { g.strokeStyle = '#fff'; g.strokeRect(drag.x*W, drag.y*H, drag.w*W, drag.h*H); }
+  for (const p of pts) { g.fillStyle = '#ff4dd2'; g.beginPath(); g.arc(p.x*W, p.y*H, 6*devicePixelRatio, 0, 7); g.fill(); }
+  if (pts.length === 2) { g.strokeStyle = '#ff4dd2'; g.beginPath(); g.moveTo(pts[0].x*W, pts[0].y*H); g.lineTo(pts[1].x*W, pts[1].y*H); g.stroke(); }
+}
+function norm(e) { const r = ov.getBoundingClientRect(); return { x: Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1), y: Math.min(Math.max((e.clientY - r.top) / r.height, 0), 1) }; }
+ov.addEventListener('pointerdown', e => { if (!tool) return; const p = norm(e);
+  if (tool === 'zone') { ov.setPointerCapture(e.pointerId); drag = { sx: p.x, sy: p.y, x: p.x, y: p.y, w: 0, h: 0 }; }
+  if (tool === 'scale') { if (pts.length === 2) pts = []; pts.push(p); updScale(); drawOverlay(); } });
+ov.addEventListener('pointermove', e => { if (!drag) return; const p = norm(e); drag.x = Math.min(p.x, drag.sx); drag.y = Math.min(p.y, drag.sy); drag.w = Math.abs(p.x - drag.sx); drag.h = Math.abs(p.y - drag.sy); drawOverlay(); });
+ov.addEventListener('pointerup', () => { if (!drag) return; if (drag.w > 0.02 && drag.h > 0.02) { cal.zones.push({ x: drag.x, y: drag.y, w: drag.w, h: drag.h, name: 'Zona ' + (cal.zones.length + 1) }); save(); renderZones(); } drag = null; drawOverlay(); });
+
+/* ---- kalibracija ---- */
+function save() { if (!LS.set('cal', cal)) setHint('Nepavyko išsaugoti kalibracijos naršyklėje (per mažai vietos).'); renderCal(); }
+function loadRef() { return new Promise(res => { if (!cal.ref) { refP = null; refImg = null; return res(); } const im = new Image(); im.onload = () => { refImg = canvasFrom(im, im.naturalWidth, im.naturalHeight); refP = prep(imgData(refImg)); res(); }; im.src = cal.ref; }); }
+function renderCal() {
+  for (const k of ['thr', 'minArea', 'shift']) { $(k).value = cal[k]; }
+  $('thrV').textContent = cal.thr; $('areaV').textContent = cal.minArea; $('shiftV').textContent = cal.shift;
+  $('calState').textContent = cal.ref ? 'Kalibruota' : 'Nekalibruota'; $('calState').classList.toggle('on', !!cal.ref);
+  $('st1').classList.toggle('done', camOK || !!cal.ref); $('st2').classList.toggle('done', !!cal.ref); $('st3').classList.toggle('done', cal.zones.length > 0); $('st4').classList.toggle('done', !!cal.ref); $('st5').classList.toggle('done', !!cal.mmPerPx);
+  $('scaleInfo').textContent = cal.mmPerPx ? `1 px = ${cal.mmPerPx.toFixed(3)} mm` : '';
+  $('btnInspect').disabled = !cal.ref; $('btnInspect').textContent = cal.ref ? 'Tikrinti' : 'Pirmiausia kalibruokite';
+}
+function renderZones() { $('zoneList').innerHTML = ''; cal.zones.forEach((z, i) => { const li = document.createElement('li'); li.innerHTML = '<span class="grow"></span><button class="x" aria-label="Ištrinti">✕</button>'; li.firstChild.textContent = `${z.name} · ${Math.round(z.w*100)}×${Math.round(z.h*100)} %`; li.lastChild.onclick = () => { cal.zones.splice(i, 1); cal.zones.forEach((q, k) => q.name = 'Zona ' + (k + 1)); save(); renderZones(); drawOverlay(); }; $('zoneList').append(li); }); }
+for (const k of ['thr', 'minArea', 'shift']) $(k).oninput = e => { cal[k] = +e.target.value; save(); };
+$('btnRef').onclick = async () => {
+  if (busy) return; busy = true;
+  try {
+    setHint('Fiksuojamas etalonas, nejudinkite…');
+    const c = await grab(camOK ? 6 : 1); cal.ref = c.toDataURL('image/png'); refImg = c; refP = prep(imgData(c));
+    if (!LS.set('cal', cal)) { cal.ref = c.toDataURL('image/jpeg', 0.95); LS.set('cal', cal); }
+    showCanvas(c); mode = 'ref'; drawOverlay();
+    if (camOK) await measureNoise(); else setHint('Etalonas išsaugotas. Jautrumą nustatykite slankikliu arba patikrinkite tą patį gerą gaminį dar kartą.');
+    $('refInfo').innerHTML = '<small>Etalonas ' + c.width + '×' + c.height + ' px, ' + new Date().toLocaleString('lt-LT') + '</small>';
+  } catch { setHint(''); } finally { busy = false; renderCal(); }
+};
+async function measureNoise() {
+  if (!refP || !camOK) return; setHint('Matuojamas triukšmas…'); const fr = [];
+  for (let k = 0; k < 3; k++) { await sleep(150); fr.push(prep(imgData(await grab(1)))); }
+  cal.thr = suggestThr(refP, fr, cal.zones, cal.shift); save();
+  setHint(`Pasiūlytas slenkstis ${cal.thr}. Dabar galite piešti zonas.`);
+}
+$('btnAutoThr').onclick = async () => { if (!refP) return setHint('Pirmiausia fiksuokite etaloną.'); if (!camOK) return setHint('Triukšmo matavimui reikia gyvo kameros vaizdo.'); busy = true; try { await measureNoise(); } finally { busy = false; } };
+$('btnShowRef').onclick = () => { if (!refImg) return setHint('Etalono dar nėra.'); showCanvas(refImg); mode = 'ref'; $('verdict').className = ''; drawOverlay(); };
+function syncTools() { if (tool) $('stage').scrollIntoView({ block: 'start' }); $('btnDraw').classList.toggle('on', tool === 'zone'); $('btnScale').classList.toggle('on', tool === 'scale'); if (tool !== 'scale') pts = []; }
+$('btnDraw').onclick = () => { if (!refImg) return setHint('Pirmiausia fiksuokite etaloną.'); tool = tool === 'zone' ? null : 'zone'; if (tool) { showCanvas(refImg); mode = 'ref'; $('verdict').className = ''; setHint('Vilkite pirštu, kad nupieštumėte zoną.'); } else setHint(''); syncTools(); drawOverlay(); };
+$('btnClearZ').onclick = () => { cal.zones = []; save(); renderZones(); drawOverlay(); };
+$('btnScale').onclick = () => { if (!refImg) return setHint('Pirmiausia fiksuokite etaloną.'); tool = tool === 'scale' ? null : 'scale'; if (tool) { showCanvas(refImg); mode = 'ref'; setHint('Paspauskite du taškus ir įveskite atstumą mm.'); } else setHint(''); syncTools(); drawOverlay(); };
+function updScale() { const mm = parseFloat(($('mm').value || '').replace(',', '.')); if (pts.length === 2 && mm > 0 && refImg) { const dx = (pts[1].x - pts[0].x) * refImg.width, dy = (pts[1].y - pts[0].y) * refImg.height, px = Math.hypot(dx, dy); if (px > 5) { cal.mmPerPx = mm / px; save(); } } }
+$('mm').oninput = updScale;
+$('btnExportCal').onclick = async () => { const t = JSON.stringify(cal); try { await navigator.clipboard.writeText(t); setHint('Kalibracija nukopijuota. Išsaugokite ją, kad galėtumėte atkurti.'); } catch { $('calText').hidden = false; $('calText').value = t; $('calText').select(); } };
+$('btnImportCal').onclick = async () => { const ta = $('calText'); if (ta.hidden || !ta.value.trim()) { ta.hidden = false; ta.value = ''; ta.focus(); return; }
+  try { const c = JSON.parse(ta.value); if (!c.ref) throw 0; cal = Object.assign({ zones: [], thr: 30, minArea: 20, shift: 24, mmPerPx: null }, c); LS.set('cal', cal); await loadRef(); renderZones(); renderCal(); ta.hidden = true; setHint('Kalibracija įkelta.'); } catch { setHint('Netinkamas kalibracijos tekstas.'); } };
+$('btnResetCal').onclick = () => { if ($('btnResetCal').dataset.c !== '1') { $('btnResetCal').dataset.c = '1'; $('btnResetCal').textContent = 'Tikrai ištrinti?'; setTimeout(() => { $('btnResetCal').dataset.c = ''; $('btnResetCal').textContent = 'Ištrinti kalibraciją'; }, 3000); return; }
+  cal = { ref: null, zones: [], thr: 30, minArea: 20, shift: 24, mmPerPx: null }; refP = refImg = null; save(); renderZones(); showLive(); $('btnResetCal').dataset.c = ''; $('btnResetCal').textContent = 'Ištrinti kalibraciją'; };
+
+/* ---- tikrinimas ---- */
+function annotate(c, res) {
+  const g = c.getContext('2d'), s = c.width / 800;
+  // šiluminis sluoksnis defektų vietose
+  const id = g.getImageData(0, 0, c.width, c.height), d = id.data, D = res.D, w = c.width, h = c.height, { dx, dy } = res.al;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const v = D[y*w+x]; if (v > cal.thr) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= w || Y >= h) continue; const p = (Y*w+X)*4; d[p] = 255; d[p+1] = d[p+1]*0.4; d[p+2] = d[p+2]*0.4; } }
+  g.putImageData(id, 0, 0);
+  g.lineWidth = 2*s; g.font = `bold ${14*s}px IBM Plex Sans, sans-serif`;
+  for (const r of res.rects) { const bad = res.defects.some(q => q.zone === r.name); g.strokeStyle = bad ? '#ff4d5e' : '#2fd38a'; g.strokeRect(r.x0 + dx, r.y0 + dy, r.x1 - r.x0, r.y1 - r.y0); }
+  res.defects.forEach((q, i) => { const pad = 6; g.strokeStyle = '#ff4d5e'; g.lineWidth = 3*s; g.strokeRect(q.x - pad, q.y - pad, q.w + 2*pad, q.h + 2*pad); g.fillStyle = '#ff4d5e'; g.fillRect(q.x - pad, q.y - pad - 18*s, 22*s, 18*s); g.fillStyle = '#fff'; g.fillText(i + 1, q.x - pad + 5*s, q.y - pad - 4*s); });
+}
+function size(q) { return cal.mmPerPx ? `${(q.w*cal.mmPerPx).toFixed(1)}×${(q.h*cal.mmPerPx).toFixed(1)} mm` : `${q.w}×${q.h} px`; }
+async function runInspect(c) {
+  const t0 = performance.now(), I = prep(imgData(c)); if (I.w !== refP.w || I.h !== refP.h) { setHint('Kadro proporcijos skiriasi nuo etalono. Kalibruokite iš naujo.'); return; }
+  const res = inspect(refP, I, cal.zones, cal), ms = Math.round(performance.now() - t0);
+  annotate(c, res); showCanvas(c); lastRes = res;
+  const v = $('verdict'); v.className = res.ok ? 'ok' : 'ng'; v.textContent = res.ok ? 'OK' : `NG · ${res.defects.length}`;
+  const serial = $('serial').value.trim();
+  $('lastInfo').innerHTML = `<div class="kv"><span>Poslinkis</span><b>${res.al.dx}, ${res.al.dy} px</b><span>Apdorojimas</span><b>${ms} ms</b></div>` +
+    (res.defects.length ? '<ul class="list">' + res.defects.slice(0, 12).map((q, i) => `<li><b class="ngc">${i+1}</b><span class="grow">${esc(q.zone)} · ${size(q)}</span><small>plotas ${q.area} px, kontrastas ${q.peak}</small></li>`).join('') + '</ul>' : '<p class="okc">Defektų nerasta.</p>');
+  const th = document.createElement('canvas'); th.width = 240; th.height = Math.round(240 * c.height / c.width); th.getContext('2d').drawImage(c, 0, 0, th.width, th.height);
+  hist.unshift({ t: Date.now(), serial, ok: res.ok, n: res.defects.length, det: res.defects.slice(0, 10).map(q => `${q.zone} ${size(q)}`).join('; '), img: th.toDataURL('image/jpeg', 0.6) });
+  if (hist.length > 60) hist.length = 60; while (!LS.set('hist', hist) && hist.length > 1) hist.pop();
+  if (/\d+$/.test(serial)) $('serial').value = serial.replace(/\d+$/, m => String(+m + 1).padStart(m.length, '0'));
+  renderHist(); setHint('');
+}
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+$('btnInspect').onclick = async () => { if (!refP || busy) return; busy = true; try { tool = null; syncTools(); await runInspect(await grab(camOK ? 2 : 1)); } catch {} finally { busy = false; } };
+$('btnLive').onclick = () => showLive();
+
+// Auto režimas: pagal laiką arba kai kadras pasikeičia ir vėl nusistovi
+let prevG = null, phase = 'wait', stable = 0;
+function frameSig() { const c = document.createElement('canvas'); c.width = 64; c.height = 48; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(video, 0, 0, 64, 48); const d = g.getImageData(0, 0, 64, 48).data, o = new Uint8Array(64*48); for (let i = 0; i < o.length; i++) o[i] = (d[i*4] + d[i*4+1] + d[i*4+2]) / 3; return o; }
+function sigDiff(a, b) { let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; }
+async function autoTick() {
+  if (busy || !refP) return; const sec = +$('autoSec').value;
+  if (sec > 0) { $('btnInspect').click(); return; }
+  if (mode !== 'live') { if (phase === 'shown' && Date.now() - lastShot > 1500) showLive(); else return; }
+  const s = frameSig(), d = prevG ? sigDiff(s, prevG) : 0; prevG = s;
+  if (phase === 'wait' || phase === 'shown') { if (d > 6) { phase = 'moving'; stable = 0; setHint('Gaminys keičiamas…'); } }
+  else if (phase === 'moving') { stable = d < 1.5 ? stable + 1 : 0; if (stable >= 4) { phase = 'shown'; lastShot = Date.now(); $('btnInspect').click(); } }
+}
+let lastShot = 0;
+$('btnAuto').onclick = () => {
+  if (autoT) { clearInterval(autoT); autoT = null; $('btnAuto').textContent = 'Auto: išjungta'; $('btnAuto').classList.remove('on'); setHint(''); return; }
+  if (!refP) return setHint('Pirmiausia kalibruokite.'); if (!camOK) return setHint('Auto režimui reikia gyvo kameros vaizdo.');
+  const sec = +$('autoSec').value; phase = 'wait'; prevG = null; showLive();
+  autoT = setInterval(autoTick, sec > 0 ? sec * 1000 : 250);
+  $('btnAuto').textContent = 'Auto: įjungta'; $('btnAuto').classList.add('on'); if (!sec) setHint('Pakeiskite gaminį – nuotrauka bus padaryta, kai vaizdas nusistovės.');
+};
+$('autoSec').onchange = () => { if (autoT) { $('btnAuto').click(); $('btnAuto').click(); } };
+
+/* ---- istorija ---- */
+function renderHist() {
+  const ok = hist.filter(h => h.ok).length, ng = hist.length - ok;
+  $('sOk').textContent = ok; $('sNg').textContent = ng; $('sYield').textContent = hist.length ? Math.round(ok / hist.length * 100) + ' %' : '–';
+  $('histList').innerHTML = hist.map(h => `<li><img alt="" src="${h.img}"><span class="grow"><b class="${h.ok ? 'okc' : 'ngc'}">${h.ok ? 'OK' : 'NG · ' + h.n}</b> ${esc(h.serial || '')}<br><small>${new Date(h.t).toLocaleString('lt-LT')}</small><br><small>${esc(h.det || '')}</small></span></li>`).join('') || '<li><small>Dar nėra patikrinimų.</small></li>';
+}
+const csv = () => 'laikas;zyme;rezultatas;defektu_sk;defektai\n' + hist.map(h => [new Date(h.t).toLocaleString('lt-LT'), h.serial || '', h.ok ? 'OK' : 'NG', h.n, '"' + (h.det || '').replace(/"/g, '""') + '"'].join(';')).join('\n');
+$('btnCsv').onclick = async () => { try { await navigator.clipboard.writeText(csv()); setHint('CSV nukopijuotas.'); } catch { $('csvOut').hidden = false; $('csvOut').value = csv(); $('csvOut').select(); } };
+$('btnCsvDl').hidden = window.self !== window.top;
+$('btnCsvDl').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv()], { type: 'text/csv' })); a.download = 'mini-aoi-' + new Date().toISOString().slice(0, 10) + '.csv'; a.click(); };
+$('btnClearH').onclick = () => { if ($('btnClearH').dataset.c !== '1') { $('btnClearH').dataset.c = '1'; $('btnClearH').textContent = 'Tikrai išvalyti?'; setTimeout(() => { $('btnClearH').dataset.c = ''; $('btnClearH').textContent = 'Išvalyti'; }, 3000); return; }
+  hist = []; LS.set('hist', hist); renderHist(); $('btnClearH').dataset.c = ''; $('btnClearH').textContent = 'Išvalyti'; };
+
+/* ---- skirtukai ---- */
+for (const b of document.querySelectorAll('nav button')) b.onclick = () => {
+  for (const x of document.querySelectorAll('nav button')) x.classList.toggle('on', x === b);
+  for (const p of document.querySelectorAll('.pane')) p.classList.toggle('on', p.id === 'p-' + b.dataset.t);
+  if (b.dataset.t !== 'cal' && tool) { tool = null; syncTools(); drawOverlay(); }
+};
+new ResizeObserver(fit).observe($('stage'));
+(async () => { await loadRef(); renderZones(); renderCal(); renderHist(); await startCam(); renderCal(); if (!cal.ref) setHint('Pradėkite nuo skirtuko „Kalibracija“.'); })();
+})();
+</script>
+</body>
+</html>
