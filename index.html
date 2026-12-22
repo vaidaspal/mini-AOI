@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>Mini AOI</title>
-<meta name="claude:search" content="Mini AOI is a phone camera inspection tool, like a small automated optical inspection (AOI) station. You mount the phone in a holder, capture a reference image of a good part, mark inspection zones, and the app photographs each new part and highlights differences as defects with an OK or NG verdict. It keeps a history of results with a CSV export.">
+<meta name="claude:search" content="Mini AOI is a phone camera inspection tool, like a small automated optical inspection (AOI) station. You mount the phone in a holder, capture a reference image of a good part, mark inspection zones, and the app photographs each new part and highlights differences as defects with an OK or NG verdict. It can also ask Claude to find the components on the board, name each package (0603, SOT-23, SOIC-8 and so on) and describe it, and keeps a component library for later matching. It keeps a history of results with a CSV export.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600;700&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
 <style>
@@ -28,6 +28,7 @@ main{flex:1;display:grid;grid-template-columns:minmax(0,1fr);max-width:1240px;wi
 #stageWrap{position:relative;background:#000;display:flex;align-items:center;justify-content:center;min-height:42vh}
 #stage{position:relative;width:100%;line-height:0}
 #video,#view{width:100%;height:auto;display:block}
+#stage.cam #view{position:absolute;inset:0;width:100%;height:100%}
 #overlay{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 #verdict{position:absolute;top:10px;left:10px;font:700 28px/1 "IBM Plex Sans",sans-serif;padding:8px 14px;border-radius:8px;display:none}
 #verdict.ok{display:block;background:var(--ok);color:#03150c}
@@ -67,6 +68,12 @@ textarea{width:100%;height:120px;font:12px "IBM Plex Mono",monospace;background:
 .steps>li::before{content:counter(s);position:absolute;left:-14px;top:0;width:26px;height:26px;border-radius:50%;background:var(--panel);border:2px solid var(--line);display:grid;place-items:center;font-size:13px;font-weight:700}
 .steps>li.done::before{background:var(--ok);border-color:var(--ok);color:#03150c}
 small{color:var(--mute);font-size:13px}
+.cf{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;flex:1}
+.cf input,.cf textarea{min-height:36px;font-size:16px;padding:6px;width:100%}
+.cf textarea{grid-column:1/-1;height:60px;font:15px "IBM Plex Sans",sans-serif}
+.cf .lab{grid-column:1/-1;font-weight:700}
+.cbtn{display:flex;flex-direction:column;gap:6px}
+ul.list li img.th{width:64px;height:64px;object-fit:contain;background:#000}
 #fileIn,[hidden]{display:none!important}
 </style>
 </head>
@@ -75,6 +82,7 @@ small{color:var(--mute);font-size:13px}
 <nav>
  <button data-t="insp" class="on">Tikrinimas</button>
  <button data-t="cal">Kalibracija</button>
+ <button data-t="comp">Komponentai</button>
  <button data-t="hist">Istorija</button>
 </nav>
 <main>
@@ -119,6 +127,20 @@ small{color:var(--mute);font-size:13px}
    <h2>Kalibracijos failas</h2>
    <div class="row"><button class="b" id="btnExportCal">Kopijuoti</button><button class="b" id="btnImportCal">Įkelti</button><button class="b" id="btnResetCal">Ištrinti kalibraciją</button></div>
    <textarea id="calText" hidden placeholder="Įklijuokite kalibracijos tekstą ir spauskite „Įkelti“ dar kartą"></textarea>
+  </section>
+
+  <section class="pane" id="p-comp">
+   <h2>Atpažinti komponentus</h2>
+   <p>Claude peržiūri etaloną, suranda komponentus, nurodo jų korpusą (0603, SOT-23, SOIC-8…) ir trumpai aprašo kiekvieną. Kartu siunčiama jūsų biblioteka, kad tie patys komponentai kitą kartą būtų pavadinti vienodai.</p>
+   <div class="row"><button class="b" id="btnArea">Pažymėti plokštės sritį</button><small id="areaInfo"></small></div>
+   <div class="row"><button class="b p" id="btnRecog">Atpažinti su Claude</button><button class="b" id="btnLocal">Atpažinti zonas pagal biblioteką</button></div>
+   <div id="recogInfo"></div>
+   <div class="row" id="compActs" hidden><button class="b" id="btnSaveAll">Visus į biblioteką</button><button class="b" id="btnToZones">Paversti tikrinimo zonomis</button><button class="b" id="btnClearC">Išvalyti sąrašą</button></div>
+   <ul class="list" id="compList"></ul>
+   <h2>Komponentų biblioteka (<span id="libN">0</span>)</h2>
+   <div class="row"><input id="libQ" placeholder="Ieškoti bibliotekoje" style="flex:1"><button class="b" id="btnLibExp">Kopijuoti</button><button class="b" id="btnLibImp">Įkelti</button></div>
+   <textarea id="libText" hidden placeholder="Įklijuokite bibliotekos tekstą ir spauskite „Įkelti“ dar kartą"></textarea>
+   <ul class="list" id="libList"></ul>
   </section>
 
   <section class="pane" id="p-hist">
@@ -256,13 +278,15 @@ const LS = { get(k, d) { try { const v = localStorage.getItem('aoi.' + k); retur
 
 let cal = LS.get('cal', { ref: null, zones: [], thr: 30, minArea: 20, shift: 24, mmPerPx: null });
 let hist = LS.get('hist', []);
+let lib = LS.get('lib', []); if (!cal.comps) cal.comps = [];
+let refHiImg = null, lastFileImg = null;
 let refP = null, refImg = null, stream = null, track = null, camOK = false, mode = 'live', tool = null, autoT = null, busy = false, lastRes = null;
 
 /* ---- kamera ---- */
 async function startCam() {
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
-    video.srcObject = stream; await video.play(); track = stream.getVideoTracks()[0]; camOK = true;
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: false });
+    video.srcObject = stream; await video.play(); track = stream.getVideoTracks()[0]; camOK = true; $('stage').classList.add('cam');
     const cap = track.getCapabilities ? track.getCapabilities() : {};
     $('btnTorch').hidden = !cap.torch; $('btnLock').hidden = !(cap.focusMode || cap.exposureMode);
     $('btnCam').hidden = true; setHint('');
@@ -283,23 +307,27 @@ $('btnCam').onclick = startCam;
 
 function canvasFrom(src, sw, sh) { const c = document.createElement('canvas'); c.width = PW; c.height = Math.round(PW * sh / sw); c.getContext('2d', { willReadFrequently: true }).drawImage(src, 0, 0, c.width, c.height); return c; }
 function pickFile() { return new Promise((res, rej) => { const f = $('fileIn'); f.value = ''; f.onchange = () => { const file = f.files[0]; if (!file) return rej();
-  const im = new Image(); im.onload = () => { res(canvasFrom(im, im.naturalWidth, im.naturalHeight)); URL.revokeObjectURL(im.src); }; im.onerror = rej; im.src = URL.createObjectURL(file); }; f.click(); }); }
+  const im = new Image(); im.onload = () => { lastFileImg = im; res(canvasFrom(im, im.naturalWidth, im.naturalHeight)); }; im.onerror = rej; im.src = URL.createObjectURL(file); }; f.click(); }); }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 // Paima kadrą; n>1 – suvidurkina kelis kadrus
+// Palaukia naujo kameros kadro (kad nebūtų paimtas senas, užstrigęs kadras)
+function freshFrame() { return new Promise(r => { const t = setTimeout(r, 250); if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(() => { clearTimeout(t); r(); }); else { clearTimeout(t); setTimeout(r, 40); } }); }
 async function grab(n = 1) {
   if (!camOK) return pickFile();
+  if (video.paused) { try { await video.play(); } catch {} }
+  await freshFrame();
   const c = canvasFrom(video, video.videoWidth, video.videoHeight); if (n === 1) return c;
   const ctx = c.getContext('2d'), acc = new Float32Array(c.width * c.height * 4);
-  for (let k = 0; k < n; k++) { if (k) { ctx.drawImage(video, 0, 0, c.width, c.height); } const d = ctx.getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i++) acc[i] += d[i]; await sleep(90); }
+  for (let k = 0; k < n; k++) { if (k) { await freshFrame(); ctx.drawImage(video, 0, 0, c.width, c.height); } const d = ctx.getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i++) acc[i] += d[i]; await sleep(90); }
   const out = ctx.createImageData(c.width, c.height); for (let i = 0; i < acc.length; i++) out.data[i] = acc[i] / n; ctx.putImageData(out, 0, 0); return c;
 }
 const imgData = c => c.getContext('2d').getImageData(0, 0, c.width, c.height);
 
 /* ---- rodymas ---- */
 function setHint(t) { hint.textContent = t; }
-function showLive() { mode = 'live'; view.hidden = true; video.hidden = !camOK; $('verdict').className = ''; tool = null; syncTools(); fit(); drawOverlay(); }
-function showCanvas(c) { mode = 'img'; view.width = c.width; view.height = c.height; view.getContext('2d').drawImage(c, 0, 0); view.hidden = false; video.hidden = true; fit(); }
-function fit() { const r = (mode === 'img' ? view : video).getBoundingClientRect(); ov.width = Math.max(1, r.width * devicePixelRatio | 0); ov.height = Math.max(1, r.height * devicePixelRatio | 0); drawOverlay(); }
+function showLive() { setHint(''); mode = 'live'; view.hidden = true; video.hidden = !camOK; $('verdict').className = ''; tool = null; syncTools(); fit(); drawOverlay(); }
+function showCanvas(c) { mode = 'img'; view.width = c.width; view.height = c.height; view.getContext('2d').drawImage(c, 0, 0); view.hidden = false; video.hidden = !camOK; fit(); }
+function fit() { const r = (mode === 'live' ? video : view).getBoundingClientRect(); ov.width = Math.max(1, r.width * devicePixelRatio | 0); ov.height = Math.max(1, r.height * devicePixelRatio | 0); drawOverlay(); }
 addEventListener('resize', fit); video.addEventListener('loadedmetadata', fit);
 let drag = null, pts = [];
 function drawOverlay() {
@@ -307,20 +335,27 @@ function drawOverlay() {
   const showZ = mode === 'live' || tool || mode === 'ref';
   g.lineWidth = 2 * devicePixelRatio; g.font = `${13 * devicePixelRatio}px IBM Plex Sans, sans-serif`;
   if (showZ) for (const z of cal.zones) { g.strokeStyle = '#ffc93c'; g.setLineDash([6, 4]); g.strokeRect(z.x*W, z.y*H, z.w*W, z.h*H); g.setLineDash([]); g.fillStyle = '#ffc93c'; g.fillText(z.name, z.x*W + 4, z.y*H + 15*devicePixelRatio); }
+  if (mode === 'comp' || tool === 'area') {
+    if (cal.area) { g.strokeStyle = '#ffffff'; g.setLineDash([4, 4]); g.strokeRect(cal.area.x*W, cal.area.y*H, cal.area.w*W, cal.area.h*H); g.setLineDash([]); }
+    if (tool !== 'area') cal.comps.forEach((c, i) => { const b = c.box; g.strokeStyle = i === selComp ? '#ffffff' : (c.saved ? '#2fd38a' : '#3cc8ff'); g.lineWidth = (i === selComp ? 3 : 2) * devicePixelRatio; g.strokeRect(b.x*W, b.y*H, b.w*W, b.h*H);
+      g.fillStyle = g.strokeStyle; g.fillText(c.label, b.x*W, b.y*H - 3*devicePixelRatio); });
+    g.lineWidth = 2 * devicePixelRatio;
+  }
   if (drag) { g.strokeStyle = '#fff'; g.strokeRect(drag.x*W, drag.y*H, drag.w*W, drag.h*H); }
   for (const p of pts) { g.fillStyle = '#ff4dd2'; g.beginPath(); g.arc(p.x*W, p.y*H, 6*devicePixelRatio, 0, 7); g.fill(); }
   if (pts.length === 2) { g.strokeStyle = '#ff4dd2'; g.beginPath(); g.moveTo(pts[0].x*W, pts[0].y*H); g.lineTo(pts[1].x*W, pts[1].y*H); g.stroke(); }
 }
 function norm(e) { const r = ov.getBoundingClientRect(); return { x: Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1), y: Math.min(Math.max((e.clientY - r.top) / r.height, 0), 1) }; }
-ov.addEventListener('pointerdown', e => { if (!tool) return; const p = norm(e);
-  if (tool === 'zone') { ov.setPointerCapture(e.pointerId); drag = { sx: p.x, sy: p.y, x: p.x, y: p.y, w: 0, h: 0 }; }
+ov.addEventListener('pointerdown', e => { if (!tool) { if (mode === 'comp') { const p = norm(e), i = cal.comps.findIndex(c => p.x >= c.box.x && p.x <= c.box.x + c.box.w && p.y >= c.box.y && p.y <= c.box.y + c.box.h); selComp = i; drawOverlay(); if (i >= 0) $('compList').children[i]?.scrollIntoView({ block: 'nearest' }); return; } if (mode !== 'live' && camOK && !autoT) showLive(); return; } const p = norm(e);
+  if (tool === 'zone' || tool === 'area') { ov.setPointerCapture(e.pointerId); drag = { sx: p.x, sy: p.y, x: p.x, y: p.y, w: 0, h: 0 }; }
   if (tool === 'scale') { if (pts.length === 2) pts = []; pts.push(p); updScale(); drawOverlay(); } });
 ov.addEventListener('pointermove', e => { if (!drag) return; const p = norm(e); drag.x = Math.min(p.x, drag.sx); drag.y = Math.min(p.y, drag.sy); drag.w = Math.abs(p.x - drag.sx); drag.h = Math.abs(p.y - drag.sy); drawOverlay(); });
-ov.addEventListener('pointerup', () => { if (!drag) return; if (drag.w > 0.02 && drag.h > 0.02) { cal.zones.push({ x: drag.x, y: drag.y, w: drag.w, h: drag.h, name: 'Zona ' + (cal.zones.length + 1) }); save(); renderZones(); } drag = null; drawOverlay(); });
+ov.addEventListener('pointerup', () => { if (!drag) return; if (tool === 'area') { if (drag.w > 0.05 && drag.h > 0.05) { cal.area = { x: drag.x, y: drag.y, w: drag.w, h: drag.h }; save(); } drag = null; tool = null; $('btnArea').classList.remove('on'); setHint(''); renderAreaInfo(); drawOverlay(); return; } if (drag.w > 0.02 && drag.h > 0.02) { cal.zones.push({ x: drag.x, y: drag.y, w: drag.w, h: drag.h, name: 'Zona ' + (cal.zones.length + 1) }); save(); renderZones(); } drag = null; drawOverlay(); });
 
 /* ---- kalibracija ---- */
-function save() { if (!LS.set('cal', cal)) setHint('Nepavyko išsaugoti kalibracijos naršyklėje (per mažai vietos).'); renderCal(); }
-function loadRef() { return new Promise(res => { if (!cal.ref) { refP = null; refImg = null; return res(); } const im = new Image(); im.onload = () => { refImg = canvasFrom(im, im.naturalWidth, im.naturalHeight); refP = prep(imgData(refImg)); res(); }; im.src = cal.ref; }); }
+let saveT = null;
+function save() { clearTimeout(saveT); saveT = setTimeout(() => { if (!LS.set('cal', cal)) setHint('Nepavyko išsaugoti kalibracijos naršyklėje (per mažai vietos).'); }, 400); renderCal(); }
+function loadRef() { if (cal.refHi) { const h = new Image(); h.onload = () => { refHiImg = h; }; h.src = cal.refHi; } else refHiImg = null; return new Promise(res => { if (!cal.ref) { refP = null; refImg = null; return res(); } const im = new Image(); im.onload = () => { refImg = canvasFrom(im, im.naturalWidth, im.naturalHeight); refP = prep(imgData(refImg)); res(); }; im.src = cal.ref; }); }
 function renderCal() {
   for (const k of ['thr', 'minArea', 'shift']) { $(k).value = cal[k]; }
   $('thrV').textContent = cal.thr; $('areaV').textContent = cal.minArea; $('shiftV').textContent = cal.shift;
@@ -336,7 +371,13 @@ $('btnRef').onclick = async () => {
   try {
     setHint('Fiksuojamas etalonas, nejudinkite…');
     const c = await grab(camOK ? 6 : 1); cal.ref = c.toDataURL('image/png'); refImg = c; refP = prep(imgData(c));
+    const hi = await grabHi(); cal.comps = [];
+    for (const [edge, q] of [[2400, 0.88], [1800, 0.85], [0, 0]]) {
+      cal.refHi = edge ? scaled(hi, edge).toDataURL('image/jpeg', q) : null;
+      if (LS.set('cal', cal)) break;
+    }
     if (!LS.set('cal', cal)) { cal.ref = c.toDataURL('image/jpeg', 0.95); LS.set('cal', cal); }
+    refHiImg = hi; renderComps();
     showCanvas(c); mode = 'ref'; drawOverlay();
     if (camOK) await measureNoise(); else setHint('Etalonas išsaugotas. Jautrumą nustatykite slankikliu arba patikrinkite tą patį gerą gaminį dar kartą.');
     $('refInfo').innerHTML = '<small>Etalonas ' + c.width + '×' + c.height + ' px, ' + new Date().toLocaleString('lt-LT') + '</small>';
@@ -358,9 +399,178 @@ function updScale() { const mm = parseFloat(($('mm').value || '').replace(',', '
 $('mm').oninput = updScale;
 $('btnExportCal').onclick = async () => { const t = JSON.stringify(cal); try { await navigator.clipboard.writeText(t); setHint('Kalibracija nukopijuota. Išsaugokite ją, kad galėtumėte atkurti.'); } catch { $('calText').hidden = false; $('calText').value = t; $('calText').select(); } };
 $('btnImportCal').onclick = async () => { const ta = $('calText'); if (ta.hidden || !ta.value.trim()) { ta.hidden = false; ta.value = ''; ta.focus(); return; }
-  try { const c = JSON.parse(ta.value); if (!c.ref) throw 0; cal = Object.assign({ zones: [], thr: 30, minArea: 20, shift: 24, mmPerPx: null }, c); LS.set('cal', cal); await loadRef(); renderZones(); renderCal(); ta.hidden = true; setHint('Kalibracija įkelta.'); } catch { setHint('Netinkamas kalibracijos tekstas.'); } };
+  try { const c = JSON.parse(ta.value); if (!c.ref) throw 0; cal = Object.assign({ zones: [], comps: [], thr: 30, minArea: 20, shift: 24, mmPerPx: null }, c); LS.set('cal', cal); await loadRef(); renderZones(); renderCal(); ta.hidden = true; setHint('Kalibracija įkelta.'); } catch { setHint('Netinkamas kalibracijos tekstas.'); } };
 $('btnResetCal').onclick = () => { if ($('btnResetCal').dataset.c !== '1') { $('btnResetCal').dataset.c = '1'; $('btnResetCal').textContent = 'Tikrai ištrinti?'; setTimeout(() => { $('btnResetCal').dataset.c = ''; $('btnResetCal').textContent = 'Ištrinti kalibraciją'; }, 3000); return; }
-  cal = { ref: null, zones: [], thr: 30, minArea: 20, shift: 24, mmPerPx: null }; refP = refImg = null; save(); renderZones(); showLive(); $('btnResetCal').dataset.c = ''; $('btnResetCal').textContent = 'Ištrinti kalibraciją'; };
+  cal = { ref: null, zones: [], comps: [], thr: 30, minArea: 20, shift: 24, mmPerPx: null }; refP = refImg = refHiImg = null; renderComps(); save(); renderZones(); showLive(); $('btnResetCal').dataset.c = ''; $('btnResetCal').textContent = 'Ištrinti kalibraciją'; };
+
+/* ---- komponentai ---- */
+let selComp = -1, sampleP = null;
+const PREF = [[/rezist/i, 'R'], [/kondens/i, 'C'], [/induk|drose|ritė/i, 'L'], [/šviesos|led/i, 'LED'], [/diod/i, 'D'], [/tranz|mosfet/i, 'Q'], [/mikrosch|lust|valdikl|stabiliz|reguliat/i, 'U'], [/jung|konekt/i, 'J'], [/kvarc|rezonat/i, 'Y'], [/saugikl/i, 'F']];
+function prefixOf(t, p) { if (p && /^[A-Z]{1,3}$/.test(p)) return p; for (const [re, x] of PREF) if (re.test(t || '')) return x; return 'X'; }
+function scaled(src, edge) { const w = src.naturalWidth || src.videoWidth || src.width, h = src.naturalHeight || src.videoHeight || src.height, k = Math.min(1, edge / Math.max(w, h)); const c = document.createElement('canvas'); c.width = Math.round(w*k); c.height = Math.round(h*k); c.getContext('2d').drawImage(src, 0, 0, c.width, c.height); return c; }
+// Didelės raiškos etalono kadras atpažinimui
+async function grabHi() {
+  if (!camOK) return lastFileImg ? scaled(lastFileImg, 4096) : refImg;
+  let up = false;
+  try { await track.applyConstraints({ width: { ideal: 3840 }, height: { ideal: 2160 } }); up = true; await sleep(700); } catch {}
+  await freshFrame(); const c = scaled(video, 4096);
+  if (up) { try { await track.applyConstraints({ width: { ideal: 1280 }, height: { ideal: 720 } }); } catch {} }
+  return c;
+}
+// Dydis, kurio Claude nemažina (standartinė raiška: ≤1568 px ir ≤1568 vaizdo žetonų)
+function fitSize(w, h) { let k = Math.min(1, 1568 / Math.max(w, h)); const ok = (a, b) => Math.ceil(a/28) * Math.ceil(b/28) <= 1568; while (!ok(Math.round(w*k), Math.round(h*k))) k *= 0.98; return [Math.max(1, Math.round(w*k)), Math.max(1, Math.round(h*k))]; }
+function areaInfoText() { return cal.area ? `Sritis ${Math.round(cal.area.w*100)}×${Math.round(cal.area.h*100)} % kadro` : 'Atpažįstamas visas kadras'; }
+function renderAreaInfo() { $('areaInfo').textContent = areaInfoText(); }
+function showComp() { if (!refImg) return false; showCanvas(refImg); mode = 'comp'; $('verdict').className = ''; drawOverlay(); return true; }
+$('btnArea').onclick = () => { if (!showComp()) return setHint('Pirmiausia fiksuokite etaloną.'); tool = tool === 'area' ? null : 'area'; $('btnArea').classList.toggle('on', tool === 'area'); if (tool) { $('stage').scrollIntoView({ block: 'start' }); setHint('Vilkite pirštu aplink plokštę. Kuo mažesnė sritis, tuo smulkesni komponentai matomi.'); } else setHint(''); drawOverlay(); };
+async function getSample() {
+  if (!sampleP) sampleP = (async () => { if (!window.claude?.use) return null; const s = await Promise.race([window.claude.use('sample'), sleep(20000).then(() => null)]); if (!s) return null; try { const l = await s.limits(); if (!l.images) return null; } catch {} return s; })();
+  return sampleP;
+}
+function libContext() { return lib.slice(0, 60).map(e => `- ${e.package} | ${e.type} | marking: ${e.marking || '-'} | ${e.description}`).join('\n') || '(empty)'; }
+function promptFor(W, H, part, of) {
+  return `You are an AOI (automated optical inspection) assistant for electronics assembly. The attached image is a top-view photo of a printed circuit board${of > 1 ? ` (tile ${part} of ${of}; tiles overlap, report every part you see in this tile)` : ''}. The image is exactly ${W}x${H} pixels.
+
+Find every electronic component mounted on the board: resistors, capacitors, inductors, diodes, LEDs, transistors, voltage regulators, ICs, resistor arrays, crystals, fuses, connectors, switches. Do not report vias, pads without parts, test points, fiducials, screws, labels or barcodes.
+
+For each component return:
+- box: [x0, y0, x1, y1], absolute pixel coordinates in this image (origin top-left), tight around the body including its leads or terminals
+- prefix: reference designator letter: R, C, L, D, LED, Q, U, RN, J, Y, F or X
+- type: component type in Lithuanian, e.g. "Rezistorius", "Kondensatorius", "Rezistorių masyvas", "Tranzistorius", "Įtampos stabilizatorius", "Mikroschema", "Diodas"
+- package: standard package name, e.g. 0201, 0402, 0603, 0805, 1206, 2512, SOD-123, SOD-323, SMA, SMB, MELF, SOT-23, SOT-23-5, SOT-23-6, SOT-89, SOT-223, DPAK (TO-252), D2PAK (TO-263), SO-8, SOIC-14, TSSOP-20, MSOP-8, QFN-32, LQFP-64, QFP-80, 4x0603 array. Estimate chip sizes from lead count and from their size relative to the larger parts. If unsure give your best guess and a lower confidence.
+- marking: text printed on the body if readable, else ""
+- polarity: if the part has an orientation mark (pin-1 dot, cathode band, bevel), say in Lithuanian where it is, else ""
+- description: one short sentence in Lithuanian describing how it looks (body colour, terminals, markings, orientation), written so the same kind of part can be recognised again
+- confidence: number from 0 to 1
+
+The user's component library is below. When a part matches an entry, reuse that entry's package, type and description wording exactly:
+${libContext()}
+
+Answer with JSON only, no other text: {"components": [ ... ], "notes": "one short Lithuanian sentence about image quality (glare, focus, distance) if it limits recognition, else empty"}`;
+}
+function iou(a, b) { const x0 = Math.max(a.x, b.x), y0 = Math.max(a.y, b.y), x1 = Math.min(a.x+a.w, b.x+b.w), y1 = Math.min(a.y+a.h, b.y+b.h); const i = Math.max(0, x1-x0) * Math.max(0, y1-y0); return i / Math.min(a.w*a.h, b.w*b.h || 1); }
+$('btnRecog').onclick = async () => {
+  if (busy) return; if (!refImg) return setHint('Pirmiausia fiksuokite etaloną.');
+  const info = $('recogInfo');
+  const sample = await getSample();
+  if (!sample) { info.innerHTML = '<p>Atpažinimas su Claude veikia tik atidarius programą per Claude nuorodą. Čia veikia „Atpažinti zonas pagal biblioteką“, jei biblioteką įkėlėte.</p>'; return; }
+  busy = true; $('btnRecog').disabled = true; showComp();
+  try {
+    const src = refHiImg || refImg, SW = src.naturalWidth || src.width, SH = src.naturalHeight || src.height;
+    const A = cal.area || { x: 0, y: 0, w: 1, h: 1 }, ax = A.x*SW, ay = A.y*SH, aw = A.w*SW, ah = A.h*SH;
+    // Skaidome į dalis, kad smulkūs komponentai būtų matomi (iki 2×2)
+    const nx = aw > 1700 ? 2 : 1, ny = ah > 1700 ? 2 : 1, ov = 0.12, tiles = [];
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const tw = aw / nx * (nx > 1 ? 1 + ov : 1), th = ah / ny * (ny > 1 ? 1 + ov : 1); tiles.push({ x: ax + (aw - tw) * (nx > 1 ? i / (nx - 1) : 0), y: ay + (ah - th) * (ny > 1 ? j / (ny - 1) : 0), w: tw, h: th }); }
+    const found = [], notes = [];
+    for (let t = 0; t < tiles.length; t++) {
+      const T = tiles[t], [W, H] = fitSize(T.w, T.h), c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').drawImage(src, T.x, T.y, T.w, T.h, 0, 0, W, H);
+      info.innerHTML = `<p>Claude analizuoja${tiles.length > 1 ? ` ${t+1} dalį iš ${tiles.length}` : ''}… Tai gali užtrukti iki minutės.</p>`;
+      const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
+      const v = await sample.json(promptFor(W, H, t + 1, tiles.length), { images: [blob], modelTier: 'complex' });
+      if (v && v.notes) notes.push(String(v.notes));
+      for (const q of (v && Array.isArray(v.components) ? v.components : [])) {
+        if (!Array.isArray(q.box) || q.box.length !== 4) continue;
+        const [a, b, c2, d] = q.box.map(Number); if (![a, b, c2, d].every(isFinite)) continue;
+        const cx = v => Math.min(Math.max(v, 0), W), cy = v => Math.min(Math.max(v, 0), H);
+        const x0 = cx(Math.min(a, c2)), x1 = cx(Math.max(a, c2)), y0 = cy(Math.min(b, d)), y1 = cy(Math.max(b, d));
+        if (x1 - x0 < 2 || y1 - y0 < 2) continue;
+        const k = T.w / W, box = { x: (T.x + x0*k) / SW, y: (T.y + y0*k) / SH, w: (x1-x0)*k / SW, h: (y1-y0)*k / SH };
+        const item = { box, type: String(q.type || ''), package: String(q.package || ''), marking: String(q.marking || ''), polarity: String(q.polarity || ''), description: String(q.description || ''), conf: Math.max(0, Math.min(1, +q.confidence || 0)), prefix: String(q.prefix || '') };
+        const dup = found.findIndex(f => iou(f.box, box) > 0.5);
+        if (dup < 0) found.push(item); else if (item.conf > found[dup].conf) found[dup] = item;
+      }
+    }
+    const cnt = {};
+    found.sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x);
+    cal.comps = found.map(f => { const p = prefixOf(f.type, f.prefix); cnt[p] = (cnt[p] || 0) + 1; return Object.assign(f, { label: p + cnt[p], src: 'Claude' }); });
+    save(); renderComps(); drawOverlay();
+    info.innerHTML = `<p>Rasta komponentų: <b>${cal.comps.length}</b>. Patikrinkite ir pataisykite korpusus, tada išsaugokite į biblioteką.</p>` + (notes.length ? `<p><small>${esc([...new Set(notes.filter(Boolean))].join(' '))}</small></p>` : '');
+  } catch (e) {
+    info.innerHTML = '<p>' + esc(e && e.code === 'not_granted' ? 'Claude naudojimas šiam puslapiui neleistas.' : e && e.code === 'rate_limited' ? 'Pasiektas užklausų limitas. Pabandykite po kelių minučių.' : 'Atpažinti nepavyko: ' + (e && e.message || e)) + '</p>';
+  } finally { busy = false; $('btnRecog').disabled = false; }
+};
+// Vietinis parašas bibliotekai: 16×16 pilkas šablonas, spalva, kraštinių santykis
+function sigOf(b) {
+  const src = refImg, x = b.x*src.width, y = b.y*src.height, w = Math.max(2, b.w*src.width), h = Math.max(2, b.h*src.height);
+  const t = document.createElement('canvas'); t.width = t.height = 16; const g = t.getContext('2d', { willReadFrequently: true }); g.drawImage(src, x, y, w, h, 0, 0, 16, 16);
+  const d = g.getImageData(0, 0, 16, 16).data, v = []; let m = 0, cr = 0, cg = 0, cb = 0;
+  for (let i = 0; i < 256; i++) { const a = (d[i*4]*77 + d[i*4+1]*150 + d[i*4+2]*29) >> 8; v.push(a); m += a; cr += d[i*4]; cg += d[i*4+1]; cb += d[i*4+2]; }
+  m /= 256; let s = 0; for (let i = 0; i < 256; i++) { v[i] -= m; s += v[i]*v[i]; } s = Math.sqrt(s / 256) || 1;
+  return { v: v.map(a => Math.round(a / s * 20)), c: [cr/256|0, cg/256|0, cb/256|0], ar: Math.max(w, h) / Math.min(w, h), mm: cal.mmPerPx ? +(Math.max(w, h) * cal.mmPerPx).toFixed(2) : 0 };
+}
+function rot90(v) { const o = new Array(256); for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) o[x*16 + (15 - y)] = v[y*16 + x]; return o; }
+function simil(a, b) {
+  let best = -1, v = b.v;
+  for (let k = 0; k < 4; k++) { let s = 0, na = 0, nb = 0; for (let i = 0; i < 256; i++) { s += a.v[i]*v[i]; na += a.v[i]*a.v[i]; nb += v[i]*v[i]; } best = Math.max(best, s / Math.sqrt(na*nb || 1)); v = rot90(v); }
+  const cd = Math.hypot(a.c[0]-b.c[0], a.c[1]-b.c[1], a.c[2]-b.c[2]) / 441, ad = Math.abs(Math.log(a.ar / b.ar)), md = a.mm && b.mm ? Math.abs(Math.log(a.mm / b.mm)) : 0;
+  return best - 0.8*cd - 0.6*ad - 0.6*md;
+}
+function bestMatch(sig) { let bi = -1, bs = -9; lib.forEach((e, i) => { if (!e.sig) return; const s = simil(sig, e.sig); if (s > bs) { bs = s; bi = i; } }); return bi >= 0 && bs > 0.45 ? { e: lib[bi], s: bs } : null; }
+function thumbOf(b) { const src = refHiImg || refImg, W = src.naturalWidth || src.width, H = src.naturalHeight || src.height, pad = 0.25, x = (b.x - b.w*pad)*W, y = (b.y - b.h*pad)*H, w = b.w*(1+2*pad)*W, h = b.h*(1+2*pad)*H, k = 64 / Math.max(w, h);
+  const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w*k)); c.height = Math.max(1, Math.round(h*k)); c.getContext('2d').drawImage(src, x, y, w, h, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.8); }
+$('btnLocal').onclick = () => {
+  if (!refImg) return setHint('Pirmiausia fiksuokite etaloną.'); if (!lib.length) return setHint('Biblioteka tuščia. Pirmiausia atpažinkite su Claude ir išsaugokite komponentus.');
+  const boxes = cal.zones.length ? cal.zones : cal.comps.map(c => c.box); if (!boxes.length) return setHint('Nupieškite zonas aplink komponentus arba atpažinkite su Claude.');
+  showComp(); const cnt = {}; let hit = 0;
+  cal.comps = boxes.map(b => { let box = { x: b.x, y: b.y, w: b.w, h: b.h }, m = null;
+    for (const k of [1, 1 / 1.4, 0.6]) { const bb = { x: b.x + b.w*(1-k)/2, y: b.y + b.h*(1-k)/2, w: b.w*k, h: b.h*k }, mm = bestMatch(sigOf(bb)); if (mm && (!m || mm.s > m.s)) { m = mm; box = bb; } }
+    if (m) hit++;
+    const e = m ? m.e : { type: '', package: '?', marking: '', polarity: '', description: '' }, p = prefixOf(e.type, e.prefix); cnt[p] = (cnt[p] || 0) + 1;
+    return { box, type: e.type, package: e.package, marking: e.marking, polarity: e.polarity, description: e.description, conf: m ? +Math.min(1, m.s).toFixed(2) : 0, prefix: p, label: p + cnt[p], src: 'biblioteka', saved: !!m, libId: m ? m.e.id : null }; });
+  save(); renderComps(); drawOverlay();
+  $('recogInfo').innerHTML = `<p>Pagal biblioteką atpažinta ${hit} iš ${boxes.length}.</p>`;
+};
+function libKey(c) { return [c.package, c.type, c.marking].map(s => String(s || '').trim().toLowerCase()).join('|'); }
+function saveToLib(c) {
+  const k = libKey(c), sig = sigOf(c.box); let e = lib.find(x => libKey(x) === k);
+  if (e) { e.n = (e.n || 1) + 1; e.description = c.description || e.description; e.polarity = c.polarity || e.polarity; e.sig = sig; }
+  else { e = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), package: c.package, type: c.type, marking: c.marking, polarity: c.polarity, description: c.description, prefix: prefixOf(c.type, c.prefix), thumb: thumbOf(c.box), sig, n: 1, t: Date.now() }; lib.unshift(e); }
+  c.saved = true; c.libId = e.id;
+}
+function saveLib() { if (!LS.set('lib', lib)) setHint('Bibliotekos nepavyko išsaugoti: per mažai vietos naršyklėje.'); renderLib(); }
+$('btnSaveAll').onclick = () => { cal.comps.forEach(saveToLib); saveLib(); save(); renderComps(); drawOverlay(); setHint(`Į biblioteką išsaugota: ${cal.comps.length}.`); };
+$('btnClearC').onclick = () => { cal.comps = []; selComp = -1; save(); renderComps(); drawOverlay(); };
+$('btnToZones').onclick = () => {
+  const b = $('btnToZones'); if (cal.zones.length && b.dataset.c !== '1') { b.dataset.c = '1'; b.textContent = 'Pakeisti esamas zonas?'; setTimeout(() => { b.dataset.c = ''; b.textContent = 'Paversti tikrinimo zonomis'; }, 3000); return; }
+  b.dataset.c = ''; b.textContent = 'Paversti tikrinimo zonomis';
+  cal.zones = cal.comps.map(c => { const p = 0.2, x = Math.max(0, c.box.x - c.box.w*p), y = Math.max(0, c.box.y - c.box.h*p); return { x, y, w: Math.min(1 - x, c.box.w*(1+2*p)), h: Math.min(1 - y, c.box.h*(1+2*p)), name: `${c.label} ${c.package}`.trim() }; });
+  save(); renderZones(); setHint(`Sukurta zonų: ${cal.zones.length}. Defektai bus rodomi su komponento pavadinimu.`);
+};
+function renderComps() {
+  const ul = $('compList'); ul.innerHTML = ''; $('compActs').hidden = !cal.comps.length;
+  cal.comps.forEach((c, i) => {
+    const li = document.createElement('li'); li.style.alignItems = 'flex-start';
+    li.innerHTML = `<img class="th" alt=""><div class="cf"><span class="lab"></span><input data-k="package" placeholder="Korpusas" aria-label="Korpusas"><input data-k="type" placeholder="Tipas" aria-label="Tipas"><input data-k="marking" placeholder="Žymėjimas" aria-label="Žymėjimas"><input data-k="polarity" placeholder="Poliškumas" aria-label="Poliškumas"><textarea data-k="description" placeholder="Aprašymas" aria-label="Aprašymas"></textarea></div><div class="cbtn"><button class="x" data-a="lib" aria-label="Į biblioteką"></button><button class="x" data-a="del" aria-label="Pašalinti">✕</button></div>`;
+    try { li.querySelector('img').src = thumbOf(c.box); } catch {}
+    li.querySelector('.lab').textContent = `${c.label} · ${c.src === 'Claude' ? 'Claude' : 'biblioteka'} ${Math.round(c.conf * 100)} %`;
+    for (const el of li.querySelectorAll('[data-k]')) { el.value = c[el.dataset.k] || ''; el.oninput = () => { c[el.dataset.k] = el.value; c.saved = false; li.querySelector('[data-a=lib]').textContent = '＋'; save(); }; el.onfocus = () => { selComp = i; drawOverlay(); }; }
+    const lb = li.querySelector('[data-a=lib]'); lb.textContent = c.saved ? '✓' : '＋'; lb.title = 'Į biblioteką';
+    lb.onclick = () => { saveToLib(c); saveLib(); save(); lb.textContent = '✓'; drawOverlay(); };
+    li.querySelector('[data-a=del]').onclick = () => { cal.comps.splice(i, 1); selComp = -1; save(); renderComps(); drawOverlay(); };
+    ul.append(li);
+  });
+  renderAreaInfo();
+}
+function renderLib() {
+  $('libN').textContent = lib.length; const q = ($('libQ').value || '').toLowerCase(), ul = $('libList'); ul.innerHTML = '';
+  lib.filter(e => !q || [e.package, e.type, e.marking, e.description].join(' ').toLowerCase().includes(q)).forEach(e => {
+    const li = document.createElement('li'); li.style.alignItems = 'flex-start';
+    li.innerHTML = `<img class="th" alt=""><div class="cf"><span class="lab"></span><input data-k="package" aria-label="Korpusas"><input data-k="type" aria-label="Tipas"><input data-k="marking" placeholder="Žymėjimas" aria-label="Žymėjimas"><input data-k="polarity" placeholder="Poliškumas" aria-label="Poliškumas"><textarea data-k="description" aria-label="Aprašymas"></textarea></div><div class="cbtn"><button class="x" aria-label="Ištrinti">✕</button></div>`;
+    if (/^data:image\//.test(e.thumb || '')) li.querySelector('img').src = e.thumb;
+    li.querySelector('.lab').textContent = `${e.package || '?'} · matytas ${e.n || 1} k.`;
+    for (const el of li.querySelectorAll('[data-k]')) { el.value = e[el.dataset.k] || ''; el.onchange = () => { e[el.dataset.k] = el.value; saveLib(); }; }
+    const del = li.querySelector('.x'); del.onclick = () => { if (del.dataset.c !== '1') { del.dataset.c = '1'; del.textContent = '?'; setTimeout(() => { del.dataset.c = ''; del.textContent = '✕'; }, 3000); return; } lib.splice(lib.indexOf(e), 1); saveLib(); };
+    ul.append(li);
+  });
+  if (!lib.length) ul.innerHTML = '<li><small>Biblioteka tuščia. Atpažinkite komponentus ir išsaugokite juos čia.</small></li>';
+}
+$('libQ').oninput = renderLib;
+$('btnLibExp').onclick = async () => { const t = JSON.stringify({ miniAoiLib: 1, items: lib }); try { await navigator.clipboard.writeText(t); setHint('Biblioteka nukopijuota. Ją galite įkelti kitoje programos kopijoje.'); } catch { $('libText').hidden = false; $('libText').value = t; $('libText').select(); } };
+$('btnLibImp').onclick = () => { const ta = $('libText'); if (ta.hidden || !ta.value.trim()) { ta.hidden = false; ta.value = ''; ta.focus(); return; }
+  try { const d = JSON.parse(ta.value), items = Array.isArray(d) ? d : d.items; if (!Array.isArray(items)) throw 0; let n = 0;
+    for (const x of items) { if (!x || typeof x !== 'object') continue; const e = { id: String(x.id || Date.now().toString(36) + n), package: String(x.package || ''), type: String(x.type || ''), marking: String(x.marking || ''), polarity: String(x.polarity || ''), description: String(x.description || ''), prefix: String(x.prefix || ''), thumb: /^data:image\//.test(x.thumb || '') ? x.thumb : '', sig: x.sig && Array.isArray(x.sig.v) && x.sig.v.length === 256 ? x.sig : null, n: +x.n || 1, t: +x.t || Date.now() };
+      const o = lib.findIndex(y => libKey(y) === libKey(e)); if (o >= 0) lib[o] = e; else lib.push(e); n++; }
+    saveLib(); ta.hidden = true; setHint(`Įkelta komponentų: ${n}.`); } catch { setHint('Netinkamas bibliotekos tekstas.'); } };
 
 /* ---- tikrinimas ---- */
 function annotate(c, res) {
@@ -386,7 +596,7 @@ async function runInspect(c) {
   hist.unshift({ t: Date.now(), serial, ok: res.ok, n: res.defects.length, det: res.defects.slice(0, 10).map(q => `${q.zone} ${size(q)}`).join('; '), img: th.toDataURL('image/jpeg', 0.6) });
   if (hist.length > 60) hist.length = 60; while (!LS.set('hist', hist) && hist.length > 1) hist.pop();
   if (/\d+$/.test(serial)) $('serial').value = serial.replace(/\d+$/, m => String(+m + 1).padStart(m.length, '0'));
-  renderHist(); setHint('');
+  renderHist(); setHint(camOK && !autoT ? 'Bakstelėkite vaizdą, kad grįžtumėte į gyvą kamerą.' : '');
 }
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 $('btnInspect').onclick = async () => { if (!refP || busy) return; busy = true; try { tool = null; syncTools(); await runInspect(await grab(camOK ? 2 : 1)); } catch {} finally { busy = false; } };
@@ -394,7 +604,8 @@ $('btnLive').onclick = () => showLive();
 
 // Auto režimas: pagal laiką arba kai kadras pasikeičia ir vėl nusistovi
 let prevG = null, phase = 'wait', stable = 0;
-function frameSig() { const c = document.createElement('canvas'); c.width = 64; c.height = 48; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(video, 0, 0, 64, 48); const d = g.getImageData(0, 0, 64, 48).data, o = new Uint8Array(64*48); for (let i = 0; i < o.length; i++) o[i] = (d[i*4] + d[i*4+1] + d[i*4+2]) / 3; return o; }
+const sigC = document.createElement('canvas'); sigC.width = 64; sigC.height = 48; const sigG = sigC.getContext('2d', { willReadFrequently: true });
+function frameSig() { const g = sigG; g.drawImage(video, 0, 0, 64, 48); const d = g.getImageData(0, 0, 64, 48).data, o = new Uint8Array(64*48); for (let i = 0; i < o.length; i++) o[i] = (d[i*4] + d[i*4+1] + d[i*4+2]) / 3; return o; }
 function sigDiff(a, b) { let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; }
 async function autoTick() {
   if (busy || !refP) return; const sec = +$('autoSec').value;
@@ -431,10 +642,11 @@ $('btnClearH').onclick = () => { if ($('btnClearH').dataset.c !== '1') { $('btnC
 for (const b of document.querySelectorAll('nav button')) b.onclick = () => {
   for (const x of document.querySelectorAll('nav button')) x.classList.toggle('on', x === b);
   for (const p of document.querySelectorAll('.pane')) p.classList.toggle('on', p.id === 'p-' + b.dataset.t);
-  if (b.dataset.t !== 'cal' && tool) { tool = null; syncTools(); drawOverlay(); }
+  if (b.dataset.t !== 'cal' && b.dataset.t !== 'comp' && tool) { tool = null; syncTools(); drawOverlay(); }
+  if (b.dataset.t === 'comp') showComp(); else if (mode === 'comp') showLive();
 };
 new ResizeObserver(fit).observe($('stage'));
-(async () => { await loadRef(); renderZones(); renderCal(); renderHist(); await startCam(); renderCal(); if (!cal.ref) setHint('Pradėkite nuo skirtuko „Kalibracija“.'); })();
+(async () => { await loadRef(); renderZones(); renderCal(); renderHist(); renderComps(); renderLib(); await startCam(); renderCal(); if (!cal.ref) setHint('Pradėkite nuo skirtuko „Kalibracija“.'); })();
 })();
 </script>
 </body>
